@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+  <title>Fort Fling</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body { width:100%; height:100%; margin:0; overflow:hidden; font-family:Arial Rounded MT Bold, Trebuchet MS, sans-serif; background:#8ed5ef; }
+    canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+    .hud { position:absolute; inset:0; pointer-events:none; }
+    .topbar { position:absolute; left:50%; top:18px; transform:translateX(-50%); display:flex; align-items:center; gap:12px; }
+    .phase { background:#fff8dc; border:4px solid #4b3526; border-radius:18px; box-shadow:0 5px 0 #b4935a; padding:8px 16px; color:#4b3526; font-size:20px; font-weight:900; }
+    .round { background:#ed5b42; color:white; border:4px solid #4b3526; border-radius:50%; width:58px; height:58px; display:grid; place-items:center; font-size:25px; font-weight:1000; box-shadow:0 5px 0 #963822; }
+    .panel { position:absolute; left:18px; top:18px; background:rgba(255,248,220,.95); border:4px solid #4b3526; border-radius:18px; padding:10px 12px; box-shadow:0 6px 0 rgba(75,53,38,.22); pointer-events:auto; }
+    .panel-title { font-size:13px; font-weight:900; color:#7d684d; text-transform:uppercase; letter-spacing:1px; margin-bottom:7px; }
+    .parts { display:flex; gap:8px; }
+    .part { width:60px; height:60px; border:3px solid #75644c; border-radius:13px; background:#fffdf1; cursor:pointer; display:grid; place-items:center; color:#4b3526; font-weight:900; position:relative; }
+    .part.selected { background:#ffe46b; border-color:#ed5b42; transform:translateY(-3px); box-shadow:0 3px 0 #ed5b42; }
+    .part small { position:absolute; bottom:-7px; right:-7px; background:#4b3526; color:white; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-size:12px; border:2px solid white; }
+    .wood-h, .wood-v { background:#b77a3d; border:3px solid #704724; border-radius:4px; box-shadow:inset 0 3px rgba(255,255,255,.25); }
+    .wood-h { width:42px; height:12px; } .wood-v { width:12px; height:42px; }
+    .stone-h, .stone-v { background:#80909b; border:3px solid #52616a; border-radius:4px; } .stone-h { width:42px; height:14px;} .stone-v{width:14px;height:42px;}
+    .actions { position:absolute; right:18px; top:18px; display:flex; flex-direction:column; gap:10px; pointer-events:auto; }
+    button { border:4px solid #4b3526; border-radius:16px; min-height:50px; padding:8px 18px; background:#fff8dc; color:#4b3526; box-shadow:0 5px 0 #b4935a; font-weight:1000; font-size:16px; cursor:pointer; }
+    button.primary { background:#77c83b; color:white; box-shadow:0 5px 0 #3d7d22; }
+    button:active { transform:translateY(4px); box-shadow:0 1px 0 #4b3526; }
+    .status { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(75,53,38,.88); color:white; border-radius:14px; padding:8px 16px; font-weight:900; text-align:center; }
+    .hidden { display:none !important; }
+    @media(max-width:720px) { .panel{left:8px;top:8px;padding:7px}.part{width:48px;height:48px}.actions{right:8px;top:8px}.actions button{font-size:13px;padding:7px 10px}.phase{font-size:14px;padding:6px 10px}.topbar{top:8px}.round{width:46px;height:46px;font-size:20px}.status{bottom:8px;font-size:12px}.panel-title{display:none}.parts{gap:5px} }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div class="hud">
+    <div class="topbar"><div id="phase" class="phase">BUILD YOUR FORT</div><div id="round" class="round">1</div></div>
+    <div id="buildPanel" class="panel"><div class="panel-title">Building blocks</div><div class="parts">
+      <div class="part selected" data-type="wood-h"><div class="wood-h"></div><small id="woodCount">12</small></div>
+      <div class="part" data-type="wood-v"><div class="wood-v"></div><small id="woodVCount">8</small></div>
+      <div class="part" data-type="stone-h"><div class="stone-h"></div><small id="stoneCount">6</small></div>
+      <div class="part" data-type="stone-v"><div class="stone-v"></div><small id="stoneVCount">4</small></div>
+    </div></div>
+    <div class="actions">
+      <button id="resetBtn">RESET</button>
+      <button id="readyBtn" class="primary">READY!</button>
+    </div>
+    <div id="status" class="status">Place blocks to protect the pig!</div>
+  </div>
+<script>const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W,H,ground,scale=1,phase='build',round=1,selected='wood-h',dragging=null,projectiles=[],particles=[];
+let blocks=[],birds=[],pig={};const buildCounts={};const palette={wood:'#bd8247',woodDark:'#704724',stone:'#85949d',stoneDark:'#52616a'};
+function resize(){const dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ground=H*.78;scale=Math.max(.65,Math.min(1.15,W/1100));}
+addEventListener('resize',resize);resize();
+function sizeFor(type){return type.includes('-h')?[90*scale,18*scale]:[18*scale,90*scale];}
+function block(x,y,type){const[w,h]=sizeFor(type);return{x,y,w,h,type,vx:0,vy:0,rot:0,health:type.startsWith('stone')?3:2,delete:false};}
+function setupBuild(){phase='build';blocks=[];projectiles=[];particles=[];birds=[];pig={x:W*.68,y:ground-20*scale,r:20*scale,dead:false};Object.assign(buildCounts,{'wood-h':12,'wood-v':8,'stone-h':6,'stone-v':4});updateCounts();updateUI();}
+function setupAttack(){phase='attack';projectiles=[];particles=[];pig={x:W*.68,y:ground-20*scale,r:20*scale,dead:false};birds=[];for(let i=0;i<3;i++)birds.push({x:70*scale,y:ground-30*scale-i*38*scale,r:15*scale,active:true});updateUI();}
+function updateCounts(){for(const k in buildCounts){const el=document.getElementById(k==='wood-h'?'woodCount':k==='wood-v'?'woodVCount':k==='stone-h'?'stoneCount':'stoneVCount');if(el)el.textContent=buildCounts[k];}}
+function updateUI(){document.getElementById('phase').textContent=phase==='build'?'BUILD YOUR FORT':phase==='attack'?'FRIEND’S TURN':'ROUND OVER';document.getElementById('round').textContent=round;document.getElementById('buildPanel').classList.toggle('hidden',phase!=='build');document.getElementById('readyBtn').classList.toggle('hidden',phase==='attack'||phase==='over');document.getElementById('resetBtn').textContent=phase==='build'?'RESET':'NEXT';document.getElementById('status').textContent=phase==='build'?'Place blocks to protect the pig!':phase==='attack'?'Drag the red bird and release — aim for the fort!':pig.dead?'The pig is down!':'Fort remains standing!';}
+document.querySelectorAll('.part').forEach(el=>el.onclick=()=>{document.querySelectorAll('.part').forEach(x=>x.classList.remove('selected'));el.classList.add('selected');selected=el.dataset.type;});
+document.getElementById('resetBtn').onclick=()=>{if(phase==='build')setupBuild();else{round++;setupBuild();}};
+document.getElementById('readyBtn').onclick=()=>{if(blocks.length===0){document.getElementById('status').textContent='Build something first!';return;}setupAttack();};
+function pointerPos(e){const r=canvas.getBoundingClientRect();const p=e.touches?e.touches[0]:e;return{x:p.clientX-r.left,y:p.clientY-r.top};}
+function hitBlock(p,b){const c=Math.cos(-b.rot),s=Math.sin(-b.rot),dx=p.x-b.x,dy=p.y-b.y,lx=dx*c-dy*s,ly=dx*s+dy*c;return Math.abs(lx)<=b.w/2&&Math.abs(ly)<=b.h/2;}
+function onDown(e){const p=pointerPos(e);canvas.setPointerCapture?.(e.pointerId);
+ if(phase==='build'){for(let i=blocks.length-1;i>=0;i--)if(hitBlock(p,blocks[i])){dragging={kind:'block',b:blocks[i],ox:p.x-blocks[i].x,oy:p.y-blocks[i].y};blocks.splice(i,1);blocks.push(dragging.b);return;}if(p.y>ground+10||p.x<W*.12||p.x>W*.88||buildCounts[selected]<=0||p.y<ground-240*scale)return;const[w,h]=sizeFor(selected),b=block(p.x,p.y,selected);b.x=Math.round(b.x/18)*18;b.y=Math.min(ground-h/2,p.y);blocks.push(b);buildCounts[selected]--;updateCounts();}
+ else if(phase==='attack'&&!dragging){if(projectiles.length===0){const b=birds.find(x=>x.active);if(b&&Math.hypot(p.x-b.x,p.y-b.y)<55*scale)dragging={kind:'bird',bird:b,baseX:70*scale,baseY:ground-30*scale};}}
+}
+function onMove(e){if(!dragging)return;const p=pointerPos(e);if(dragging.kind==='block'){dragging.b.x=p.x-dragging.ox;dragging.b.y=p.y-dragging.oy;}else{const b=dragging.bird,dx=p.x-dragging.baseX,dy=p.y-dragging.baseY,d=Math.hypot(dx,dy),max=150*scale,f=d>max?max/d:1;b.x=dragging.baseX+dx*f;b.y=dragging.baseY+dy*f;}}
+function onUp(){if(!dragging)return;if(dragging.kind==='block'){dragging=null;return;}const b=dragging.bird,dx=dragging.baseX-b.x,dy=dragging.baseY-b.y;if(Math.hypot(dx,dy)>12*scale){projectiles.push({x:b.x,y:b.y,vx:dx*5.1,vy:dy*5.1,r:16*scale,trail:[]});b.active=false;}else{b.x=dragging.baseX;b.y=dragging.baseY;}dragging=null;}
+canvas.addEventListener('pointerdown',onDown);canvas.addEventListener('pointermove',onMove);canvas.addEventListener('pointerup',onUp);canvas.addEventListener('pointercancel',onUp);
+function circleRect(c,b){const co=Math.cos(-b.rot),s=Math.sin(-b.rot),dx=c.x-b.x,dy=c.y-b.y,lx=dx*co-dy*s,ly=dx*s+dy*co,x=Math.max(-b.w/2,Math.min(b.w/2,lx)),y=Math.max(-b.h/2,Math.min(b.h/2,ly));return Math.hypot(lx-x,ly-y);}
+function burst(x,y,n=12,color='#f5c542'){for(let i=0;i<n;i++)particles.push({x,y,vx:(Math.random()-.5)*8,vy:(Math.random()-.8)*8,life:35+Math.random()*20,color,r:3+Math.random()*5});}
+function update(){for(const b of blocks){if(dragging?.b===b)continue;b.vy+=.38*scale;b.x+=b.vx||0;b.y+=b.vy||0;b.vx=(b.vx||0)*.995;b.vy*=.998;if(b.y+b.h/2>ground){b.y=ground-b.h/2;b.vy*=-.12;b.vx*=.82;if(Math.abs(b.vy)<.8)b.vy=0;}for(const o of blocks){if(o===b)continue;if(Math.abs(b.x-o.x)<(b.w+o.w)/2&&Math.abs(b.y-o.y)<(b.h+o.h)/2&&b.y<o.y)b.y=o.y-(b.h+o.h)/2-1;}}
+ for(const p of projectiles){p.trail.unshift({x:p.x,y:p.y});if(p.trail.length>18)p.trail.pop();p.vy+=.22*scale;p.x+=p.vx*.016*60;p.y+=p.vy*.016*60;p.vx*=.995;if(p.y+p.r>ground){p.y=ground-p.r;p.vy*=-.48;p.vx*=.78;if(Math.abs(p.vy)<1)p.vy=0;}for(const b of blocks){if(circleRect(p,b)<p.r){b.health-=2;p.vx*=-.55;p.vy*=-.45;burst(p.x,p.y,5,b.type.startsWith('stone')?'#b9c3c5':'#d69a55');if(b.health<=0){b.delete=true;burst(b.x,b.y,18,b.type.startsWith('stone')?'#9ba6aa':'#d69a55');}}}if(Math.hypot(p.x-pig.x,p.y-pig.y)<p.r+pig.r&&!pig.dead){pig.dead=true;burst(pig.x,pig.y,20,'#88d45a');phase='over';updateUI();document.getElementById('status').textContent='Fort destroyed — nice shot!';}}
+ blocks=blocks.filter(b=>!b.delete);for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.25;p.life--;}particles=particles.filter(p=>p.life>0);
+}
+function draw(){ctx.clearRect(0,0,W,H);const sky=ctx.createLinearGradient(0,0,0,ground);sky.addColorStop(0,'#74c9ed');sky.addColorStop(1,'#bfe9ef');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='rgba(255,255,255,.78)';for(const c of [[.12,.18,55],[.38,.12,35],[.75,.22,48],[.91,.1,32]]){ctx.beginPath();ctx.arc(W*c[0],H*c[1],c[2]*scale,0,Math.PI*2);ctx.arc(W*c[0]+c[2]*.7*scale,H*c[1],c[2]*.65*scale,0,Math.PI*2);ctx.arc(W*c[0]-c[2]*.65*scale,H*c[1]+2,c[2]*.58*scale,0,Math.PI*2);ctx.fill();}
+ ctx.fillStyle='#77bd64';ctx.beginPath();ctx.moveTo(0,ground);ctx.quadraticCurveTo(W*.18,ground-130*scale,W*.36,ground);ctx.quadraticCurveTo(W*.55,ground-90*scale,W*.72,ground);ctx.quadraticCurveTo(W*.88,ground-150*scale,W,ground);ctx.closePath();ctx.fill();ctx.fillStyle='#5da64d';ctx.beginPath();ctx.moveTo(0,ground);ctx.quadraticCurveTo(W*.25,ground-75*scale,W*.48,ground);ctx.quadraticCurveTo(W*.72,ground-60*scale,W,ground);ctx.closePath();ctx.fill();ctx.fillStyle='#65a84a';ctx.fillRect(0,ground,W,H-ground);ctx.fillStyle='#79b95a';ctx.fillRect(0,ground,W,8*scale);ctx.fillStyle='#c69a5a';ctx.fillRect(0,ground+8*scale,W,H-ground);
+ if(phase==='attack'||phase==='over'){ctx.strokeStyle='#704724';ctx.lineWidth=10*scale;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(70*scale,ground);ctx.lineTo(70*scale,ground-100*scale);ctx.stroke();ctx.lineWidth=7*scale;ctx.beginPath();ctx.moveTo(70*scale,ground-85*scale);ctx.lineTo(35*scale,ground-115*scale);ctx.moveTo(70*scale,ground-85*scale);ctx.lineTo(105*scale,ground-115*scale);ctx.stroke();}
+ for(const b of blocks){ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.rot);ctx.fillStyle=b.type.startsWith('stone')?palette.stone:palette.wood;ctx.strokeStyle=b.type.startsWith('stone')?palette.stoneDark:palette.woodDark;ctx.lineWidth=3*scale;ctx.fillRect(-b.w/2,-b.h/2,b.w,b.h);ctx.strokeRect(-b.w/2,-b.h/2,b.w,b.h);ctx.fillStyle='rgba(255,255,255,.18)';ctx.fillRect(-b.w/2,-b.h/2,b.w,4*scale);ctx.restore();}
+ if(!pig.dead){ctx.fillStyle='#91d45d';ctx.beginPath();ctx.ellipse(pig.x,pig.y,pig.r,pig.r*.9,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#74b84c';for(const dx of [-12,12]){ctx.beginPath();ctx.ellipse(pig.x+dx*scale,pig.y-16*scale,7*scale,10*scale,.4*Math.sign(dx),0,0,Math.PI*2);ctx.fill();}ctx.fillStyle='#d7ef9d';ctx.beginPath();ctx.ellipse(pig.x,pig.y+3*scale,9*scale,7*scale,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#4b3526';ctx.beginPath();ctx.arc(pig.x-6*scale,pig.y-4*scale,2*scale,0,7);ctx.arc(pig.x+6*scale,pig.y-4*scale,2*scale,0,7);ctx.fill();}
+ if(phase==='attack'||phase==='over'){for(const b of birds){if(!b.active)continue;ctx.fillStyle='#ee5a43';ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,7);ctx.fill();ctx.fillStyle='#f6c84a';ctx.beginPath();ctx.moveTo(b.x+8*scale,b.y);ctx.lineTo(b.x+23*scale,b.y+5*scale);ctx.lineTo(b.x+8*scale,b.y+9*scale);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(b.x+5*scale,b.y-5*scale,5*scale,0,7);ctx.fill();ctx.fillStyle='#333';ctx.beginPath();ctx.arc(b.x+7*scale,b.y-5*scale,2*scale,0,7);ctx.fill();}}
+ for(const p of projectiles){for(let i=0;i<p.trail.length;i++){const t=p.trail[i];ctx.globalAlpha=(1-i/p.trail.length)*.18;ctx.fillStyle='#ee5a43';ctx.beginPath();ctx.arc(t.x,t.y,p.r*(1-i/p.trail.length*.5),0,7);ctx.fill();}ctx.globalAlpha=1;ctx.fillStyle='#ee5a43';ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();ctx.fillStyle='#f6c84a';ctx.beginPath();ctx.moveTo(p.x+8*scale,p.y);ctx.lineTo(p.x+23*scale,p.y+5*scale);ctx.lineTo(p.x+8*scale,p.y+9*scale);ctx.fill();}
+ for(const p of particles){ctx.globalAlpha=Math.min(1,p.life/15);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();}ctx.globalAlpha=1;
+}
+function loop(){update();draw();requestAnimationFrame(loop);}setupBuild();loop();</script>
+</body>
+</html>
